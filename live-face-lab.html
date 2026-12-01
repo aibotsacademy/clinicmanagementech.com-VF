@@ -1,0 +1,770 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Live Face Lab | Clinic Management Tech</title>
+<meta name="description" content="Live 468-point facial analysis in your browser: camera-based heart rate, breathing rate, blood pressure trend and skin data zone by zone. Powered by Google MediaPipe. Nothing leaves your device.">
+<meta name="theme-color" content="#0B0A09">
+<link rel="icon" type="image/png" href="assets/cmt-logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;700;800;900&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Layout: full-height HUD. Vitals (left) · live camera stage with 468-point mesh (center) · skin zones (right).
+   Dark, single-theme instrument look; gold = skin, teal = vitals, coral = heart. */
+:root{
+  --bg:#0B0A09; --bg-2:#141210; --panel:rgba(24,21,18,.78); --line:rgba(201,164,106,.18); --line-2:rgba(201,164,106,.32);
+  --fg:#F3EADC; --fg-2:#BDAE9A; --muted:#857767;
+  --gold:#C9A46A; --gold-2:#E3C58F; --teal:#53D8C9; --coral:#FF6B5E; --ok:#6FD39A; --warn:#F2B35B;
+  --z1:#E3C58F; --z2:#FF8A7A; --z3:#7FC8FF; --z4:#B49BFF; --z5:#53D8C9;
+  --display:"Montserrat",system-ui,sans-serif; --body:"Inter",system-ui,sans-serif; --mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--body);-webkit-font-smoothing:antialiased}
+body{min-height:100vh;min-height:100svh;background:
+  radial-gradient(60% 50% at 50% 0%,rgba(201,164,106,.10),transparent 70%),
+  radial-gradient(40% 40% at 100% 100%,rgba(83,216,201,.06),transparent 70%),var(--bg)}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.35;background-image:linear-gradient(rgba(201,164,106,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(201,164,106,.05) 1px,transparent 1px);background-size:44px 44px;mask-image:radial-gradient(ellipse at center,#000 30%,transparent 80%)}
+button{font:inherit}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+[hidden]{display:none!important}
+
+/* top bar */
+.top{position:relative;z-index:5;display:flex;align-items:center;gap:16px;padding:14px max(16px,env(safe-area-inset-right,0px)) 14px max(16px,env(safe-area-inset-left,0px));border-bottom:1px solid var(--line);flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--fg)}
+.brand img{width:26px;height:auto;filter:brightness(1.4)}
+.brand b{font-family:var(--display);font-size:13px;font-weight:800;letter-spacing:.16em;text-transform:uppercase}
+.brand span{display:block;font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;color:var(--gold);text-transform:uppercase}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+.chip{display:inline-flex;align-items:center;gap:7px;font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--fg-2);border:1px solid var(--line);border-radius:999px;padding:6px 11px;background:rgba(255,255,255,.02);white-space:nowrap}
+.chip i{width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.chip.ok i{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.chip.warn i{background:var(--warn)}
+.chip.bad i{background:var(--coral)}
+.btn{appearance:none;border:0;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:10px;font-family:var(--display);font-weight:800;font-size:12px;letter-spacing:.14em;text-transform:uppercase;padding:13px 22px;border-radius:999px;background:linear-gradient(135deg,#E3C58F,#B08A4F);color:#1A140C;box-shadow:0 10px 30px -10px rgba(201,164,106,.6)}
+.btn.ghost{background:transparent;color:var(--gold-2);border:1px solid var(--line-2);box-shadow:none}
+.btn:disabled{opacity:.45;cursor:default}
+.btn:focus-visible,.zc:focus-visible,.chip:focus-visible{outline:2px solid var(--teal);outline-offset:3px}
+
+/* main grid */
+.app{display:grid;grid-template-columns:300px minmax(0,1fr) 340px;gap:16px;padding:16px max(16px,env(safe-area-inset-right,0px)) 16px max(16px,env(safe-area-inset-left,0px));align-items:start}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:22px;padding:16px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);display:grid;gap:12px;min-width:0}
+.ph{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.ph b{font-family:var(--display);font-size:12px;font-weight:800;letter-spacing:.18em;text-transform:uppercase}
+.ph span{font-family:var(--mono);font-size:10px;letter-spacing:.1em;color:var(--muted);text-transform:uppercase}
+
+/* vitals */
+.vt{border:1px solid var(--line);border-radius:16px;padding:12px 14px;display:grid;gap:4px;background:rgba(255,255,255,.015);position:relative;overflow:hidden}
+.vt .k{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;color:var(--fg-2)}
+.vt .k em{font-style:normal;font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase;padding:2px 6px;border-radius:6px;border:1px solid var(--line);color:var(--muted)}
+.vt .v{font-family:var(--mono);font-weight:500;font-size:40px;line-height:1.05;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.vt .v small{font-size:13px;color:var(--muted);margin-left:4px;letter-spacing:0}
+.vt.hr .v{color:var(--coral)}
+.vt.rr .v{color:var(--teal)}
+.vt .s{font-size:11px;color:var(--muted)}
+.vt canvas{width:100%;height:46px;display:block}
+.heart{display:inline-block;width:12px;height:12px;color:var(--coral);transition:transform .12s}
+.heart.beat{transform:scale(1.45)}
+.qbar{height:4px;border-radius:4px;background:rgba(255,255,255,.06);overflow:hidden}
+.qbar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--coral),var(--warn),var(--ok));transition:width .5s}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.two .vt .v{font-size:26px}
+.cal{display:grid;grid-template-columns:1fr 1fr auto;gap:6px;align-items:end}
+.cal label{font-size:10px;color:var(--muted);display:grid;gap:3px}
+.cal input{width:100%;font:inherit;font-family:var(--mono);font-size:13px;padding:7px 8px;border-radius:9px;border:1px solid var(--line-2);background:rgba(0,0,0,.3);color:var(--fg)}
+.cal button{appearance:none;border:1px solid var(--line-2);background:transparent;color:var(--gold-2);border-radius:9px;padding:7px 10px;font-size:11px;cursor:pointer}
+.note{font-size:10.5px;color:var(--muted);line-height:1.5;margin:0}
+.prog{display:grid;gap:6px}
+.prog .k{display:flex;justify-content:space-between;font-family:var(--mono);font-size:10.5px;color:var(--fg-2)}
+.prog .bar{height:6px;border-radius:6px;background:rgba(255,255,255,.06);overflow:hidden}
+.prog .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--teal),var(--gold));transition:width .3s}
+
+/* stage */
+.stage-wrap{display:grid;gap:12px;min-width:0}
+.stage{position:relative;width:100%;border-radius:26px;overflow:hidden;background:#000;border:1px solid var(--line);aspect-ratio:4/3;max-height:calc(100svh - 220px);margin:0 auto}
+.stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.stage.mirror video{transform:scaleX(-1)}
+.stage canvas#ov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.stage .hud{position:absolute;left:14px;right:14px;top:12px;display:flex;justify-content:space-between;gap:8px;pointer-events:none;flex-wrap:wrap}
+.stage .hud span{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--fg);background:rgba(11,10,9,.55);border:1px solid var(--line);padding:5px 10px;border-radius:999px;backdrop-filter:blur(6px)}
+.stage .msg{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);font-family:var(--display);font-weight:700;font-size:13px;letter-spacing:.06em;color:var(--bg);background:var(--gold-2);padding:8px 16px;border-radius:999px;white-space:nowrap;transition:opacity .3s;pointer-events:none}
+.stage .msg.off{opacity:0}
+
+/* intro overlay */
+.intro{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;background:radial-gradient(60% 60% at 50% 40%,rgba(201,164,106,.16),rgba(11,10,9,.96) 70%);z-index:4}
+.intro .in{display:grid;gap:16px;justify-items:center;max-width:520px}
+.intro .eb{font-family:var(--mono);font-size:11px;letter-spacing:.2em;text-transform:uppercase;color:var(--gold)}
+.intro h1{margin:0;font-family:var(--display);font-weight:900;text-transform:uppercase;font-size:clamp(24px,3.6vw,42px);line-height:1;letter-spacing:-.01em;text-wrap:balance}
+.intro h1 em{font-style:normal;background:linear-gradient(135deg,#F1DDB2,#C9A46A);-webkit-background-clip:text;background-clip:text;color:transparent}
+.intro p{margin:0;color:var(--fg-2);font-size:15px;line-height:1.55;max-width:46ch}
+.intro .row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+.intro .priv{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+.intro .err{color:var(--coral);font-size:13px;max-width:44ch}
+.orb{width:120px;height:120px;border-radius:50%;position:relative}
+.orb::before,.orb::after{content:"";position:absolute;inset:0;border-radius:50%;border:1px dashed var(--gold);animation:spin 14s linear infinite}
+.orb::after{inset:16px;border:1px solid rgba(83,216,201,.5);border-style:dotted;animation-duration:9s;animation-direction:reverse}
+.orb i{position:absolute;inset:36px;border-radius:50%;background:radial-gradient(circle,#E3C58F,#8E6B36);box-shadow:0 0 40px rgba(201,164,106,.6)}
+@keyframes spin{to{transform:rotate(360deg)}}
+.loading .orb i{animation:pulse 1s ease-in-out infinite}
+@keyframes pulse{50%{transform:scale(.8);opacity:.7}}
+
+/* quality strip */
+.qual{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+.qual div{border:1px solid var(--line);border-radius:14px;padding:9px 11px;background:var(--panel)}
+.qual span{display:block;font-size:10.5px;color:var(--muted);letter-spacing:.04em}
+.qual b{font-family:var(--mono);font-weight:500;font-size:14px;font-variant-numeric:tabular-nums}
+.qual b.ok{color:var(--ok)}.qual b.warn{color:var(--warn)}.qual b.bad{color:var(--coral)}
+.actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+
+/* skin zones */
+.zr{border:1px solid var(--line-2);border-radius:18px;padding:14px;display:grid;grid-template-columns:1fr auto;gap:4px 12px;align-items:center;background:linear-gradient(135deg,rgba(201,164,106,.08),transparent)}
+.zr .t{font-family:var(--mono);font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);grid-column:1/-1;display:flex;justify-content:space-between}
+.zr .n{font-family:var(--display);font-size:20px;font-weight:800}
+.zr .n small{display:block;font-family:var(--body);font-size:12px;font-weight:500;color:var(--fg-2)}
+.zr .val{font-family:var(--mono);font-size:46px;font-weight:500;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.zc{appearance:none;width:100%;text-align:left;border:1px solid var(--line);border-radius:16px;padding:11px 12px;background:rgba(255,255,255,.015);color:var(--fg);cursor:pointer;display:grid;gap:8px;transition:border-color .3s,background .3s}
+.zc.on{border-color:var(--zc);background:color-mix(in srgb,var(--zc) 10%,transparent)}
+.zc .h{display:grid;grid-template-columns:22px 1fr auto;gap:10px;align-items:center}
+.zc .h i{width:22px;height:22px;border-radius:50%;background:var(--zc);color:#0B0A09;font-style:normal;font-family:var(--mono);font-size:11px;font-weight:500;display:grid;place-items:center}
+.zc .h b{font-size:13.5px;font-weight:600}
+.zc .h b small{display:block;font-size:11px;color:var(--muted);font-weight:400}
+.zc .h strong{font-family:var(--mono);font-weight:500;font-size:20px;font-variant-numeric:tabular-nums;color:var(--zc)}
+.mx{display:grid;grid-template-columns:repeat(5,1fr);gap:4px}
+.mx div{display:grid;gap:3px}
+.mx span{font-size:8.5px;color:var(--muted);letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mx s{text-decoration:none;display:block;height:4px;border-radius:3px;background:rgba(255,255,255,.07);position:relative;overflow:hidden}
+.mx s::after{content:"";position:absolute;inset:0;width:var(--w,0%);background:var(--zc);opacity:.55;transition:width .4s}
+.mx div.pri s::after{opacity:1}
+.mx div.pri span{color:var(--fg)}
+.exp{font-family:var(--mono);font-size:8.5px;letter-spacing:.06em;text-transform:uppercase;padding:1px 5px;border-radius:5px;border:1px solid var(--line-2);color:var(--gold-2);margin-left:4px}
+
+/* legend */
+.legend{padding:0 max(16px,env(safe-area-inset-right,0px)) 24px max(16px,env(safe-area-inset-left,0px))}
+.legend .panel{grid-template-columns:auto 1fr;gap:18px;align-items:start}
+.legend h2{margin:0;font-family:var(--display);font-size:12px;font-weight:800;letter-spacing:.18em;text-transform:uppercase;color:var(--gold)}
+.legend ol{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:10px 18px}
+.legend li{display:grid;grid-template-columns:24px 1fr;gap:10px;font-size:12.5px;color:var(--fg-2);line-height:1.45}
+.legend li i{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-family:var(--mono);font-size:11px;color:#0B0A09;background:var(--c,var(--gold))}
+.legend li b{display:block;color:var(--fg);font-size:13px}
+.disc{padding:0 max(16px,env(safe-area-inset-right,0px)) 30px max(16px,env(safe-area-inset-left,0px));font-size:11.5px;color:var(--muted);line-height:1.6;max-width:1100px}
+
+/* report modal */
+.modal{position:fixed;inset:0;z-index:50;background:rgba(5,4,3,.8);backdrop-filter:blur(8px);display:grid;place-items:center;padding:16px}
+.sheet{width:min(860px,100%);max-height:calc(100svh - 32px);overflow:auto;background:var(--bg-2);border:1px solid var(--line-2);border-radius:24px;padding:20px;display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.sheet img{width:100%;border-radius:16px;display:block;border:1px solid var(--line)}
+.sheet h3{margin:0 0 4px;font-family:var(--display);font-size:20px;font-weight:900;text-transform:uppercase}
+.sheet .ts{font-family:var(--mono);font-size:11px;color:var(--muted)}
+.sheet dl{display:grid;grid-template-columns:1fr auto;gap:6px 12px;margin:12px 0;font-size:13px}
+.sheet dt{color:var(--fg-2)}.sheet dd{margin:0;font-family:var(--mono);text-align:right}
+.sheet .acts{display:flex;gap:8px;flex-wrap:wrap;grid-column:1/-1}
+
+@media (max-width:1180px){.app{grid-template-columns:270px minmax(0,1fr)}.skin{grid-column:1/-1}.skin .zgrid{grid-template-columns:repeat(2,1fr)}.legend ol{grid-template-columns:repeat(2,1fr)}}
+@media (max-width:820px){
+  .app{grid-template-columns:1fr}
+  .stage-wrap{order:-1}
+  .stage{aspect-ratio:3/4;max-height:70svh}
+  .qual{grid-template-columns:repeat(3,1fr)}
+  .skin .zgrid{grid-template-columns:1fr}
+  .legend .panel{grid-template-columns:1fr}
+  .legend ol{grid-template-columns:1fr}
+  .sheet{grid-template-columns:1fr}
+  .chips{margin-left:0}
+}
+.zgrid{display:grid;gap:8px}
+@media (prefers-reduced-motion:reduce){.orb::before,.orb::after,.loading .orb i{animation:none}}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <a class="brand" href="clinic-management-tech-en.html"><img src="assets/cmt-logo.png" alt=""><div><b>Live Face Lab</b><span>Clinic Management Tech</span></div></a>
+  <div class="chips" aria-live="polite">
+    <span class="chip" id="c-cam"><i></i>Camera</span>
+    <span class="chip" id="c-model"><i></i>MediaPipe</span>
+    <span class="chip" id="c-pts"><i></i>0 / 468 points</span>
+    <span class="chip" id="c-fps"><i></i>— fps</span>
+    <span class="chip ok"><i></i>On-device</span>
+  </div>
+</header>
+
+<main class="app">
+  <!-- VITALS -->
+  <section class="panel vitals" aria-label="Vitals">
+    <div class="ph"><b>Vitals</b><span>rPPG · camera</span></div>
+    <div class="prog"><div class="k"><span id="p-lbl">Waiting for face</span><span id="p-s">0 / 20 s</span></div><div class="bar"><i id="p-bar"></i></div></div>
+
+    <div class="vt hr">
+      <div class="k"><span><svg class="heart" id="heart" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-8-5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 6-8 11-8 11z"/></svg> Heart rate</span><em>Estimate</em></div>
+      <div class="v" id="v-hr">--<small>bpm</small></div>
+      <canvas id="w-pulse" aria-label="Live pulse signal"></canvas>
+      <div class="s">Signal quality</div>
+      <div class="qbar"><i id="q-hr"></i></div>
+    </div>
+
+    <div class="two">
+      <div class="vt rr">
+        <div class="k"><span>Breathing</span><em>Est.</em></div>
+        <div class="v" id="v-rr">--<small>/min</small></div>
+      </div>
+      <div class="vt">
+        <div class="k"><span>HRV</span><em>Exp.</em></div>
+        <div class="v" id="v-hrv">--<small>ms</small></div>
+      </div>
+    </div>
+    <div class="vt rr"><canvas id="w-breath" aria-label="Breathing signal"></canvas><div class="s">Breathing signal · 6–36 breaths/min band</div></div>
+
+    <div class="vt">
+      <div class="k"><span>Blood pressure trend</span><em>Experimental</em></div>
+      <div class="v" id="v-bp" style="font-size:26px">--</div>
+      <div class="s" id="v-bp-s">Builds a baseline after 20 s of good signal.</div>
+      <form class="cal" id="cal">
+        <label>SYS<input id="cal-s" inputmode="numeric" placeholder="118" aria-label="Cuff systolic"></label>
+        <label>DIA<input id="cal-d" inputmode="numeric" placeholder="76" aria-label="Cuff diastolic"></label>
+        <button type="submit">Calibrate</button>
+      </form>
+      <p class="note">Enter a reading from a validated cuff to see a calibrated trend in mmHg. Without it, the trend is relative to your own baseline.</p>
+    </div>
+  </section>
+
+  <!-- STAGE -->
+  <section class="stage-wrap" aria-label="Live camera analysis">
+    <div class="stage mirror" id="stage">
+      <video id="cam" playsinline muted></video>
+      <canvas id="ov"></canvas>
+      <div class="hud"><span id="h-l">468-point mesh</span><span id="h-r">Zone · Forehead</span></div>
+      <div class="msg off" id="msg">Hold still</div>
+      <div class="intro" id="intro">
+        <div class="in">
+          <div class="orb" aria-hidden="true"><i></i></div>
+          <span class="eb">Live demo · Google MediaPipe</span>
+          <h1>See your face <em>the way the app does.</em></h1>
+          <p>468 facial landmarks, heart rate, breathing and skin readings zone by zone, measured live from your camera.</p>
+          <div class="row">
+            <button class="btn" id="b-start" type="button">Start camera</button>
+            <button class="btn ghost" id="b-sample" type="button">Use sample video</button>
+          </div>
+          <span class="priv"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Runs entirely in your browser. No video leaves this device.</span>
+          <span class="err" id="err" hidden></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="qual" aria-label="Capture quality">
+      <div><span>Light</span><b id="q-light">—</b></div>
+      <div><span>Distance</span><b id="q-dist">—</b></div>
+      <div><span>Pose</span><b id="q-pose">—</b></div>
+      <div><span>Stillness</span><b id="q-still">—</b></div>
+      <div><span>Symmetry</span><b id="q-sym">—</b></div>
+    </div>
+    <div class="actions">
+      <button class="btn" id="b-report" type="button" disabled>Capture report</button>
+      <button class="btn ghost" id="b-reset" type="button" disabled>Restart scan</button>
+      <button class="btn ghost" id="b-stop" type="button" disabled>Stop camera</button>
+    </div>
+  </section>
+
+  <!-- SKIN -->
+  <section class="panel skin" aria-label="Skin data zone by zone">
+    <div class="ph"><b>Skin · zone by zone</b><span>0–1 scale</span></div>
+    <div class="zr" aria-live="polite">
+      <div class="t"><span>6 · Zone reading</span><span id="zr-m">Luminosity</span></div>
+      <div class="n" id="zr-n">Forehead<small id="zr-d">How evenly the skin reflects light.</small></div>
+      <div class="val" id="zr-v">0.00</div>
+    </div>
+    <div class="zgrid" id="zones"></div>
+    <p class="note">Each zone is read for luminosity, redness, uniformity, pores and fine lines. The highlighted bar is that zone's main reading. Tap a zone to pin it.</p>
+  </section>
+</main>
+
+<section class="legend" aria-label="What you are seeing">
+  <div class="panel">
+    <h2>What you<br>are seeing</h2>
+    <ol>
+      <li><i style="--c:var(--z1)">1</i><span><b>Forehead</b>Luminosity: how evenly the skin reflects light.</span></li>
+      <li><i style="--c:var(--z2)">2</i><span><b>Cheek</b>Redness: a higher number means more visible redness.</span></li>
+      <li><i style="--c:var(--z3)">3</i><span><b>T-zone</b>Pores. This reading is still an experimental signal.</span></li>
+      <li><i style="--c:var(--z4)">4</i><span><b>Chin</b>Uniformity of tone and texture.</span></li>
+      <li><i style="--c:var(--z5)">5</i><span><b>Eye contour</b>Fine lines around the eyes.</span></li>
+      <li><i>6</i><span><b>Zone reading</b>The value for the highlighted zone, on a 0 to 1 scale.</span></li>
+    </ol>
+  </div>
+</section>
+<p class="disc">Live Face Lab is a technology demonstration. Heart rate, breathing rate, heart-rate variability and the blood pressure trend are camera-based wellness estimates (remote photoplethysmography and motion analysis); they are not medical measurements and must not be used for diagnosis. Skin values depend on lighting and camera quality and are meant for tracking change under the same conditions. Face tracking uses Google MediaPipe Face Landmarker, running on this device.</p>
+
+<div class="modal" id="modal" hidden role="dialog" aria-modal="true" aria-labelledby="rep-t">
+  <div class="sheet">
+    <div><img id="rep-img" alt="Snapshot with the 468-point mesh"></div>
+    <div>
+      <h3 id="rep-t">Face Lab report</h3>
+      <div class="ts" id="rep-ts"></div>
+      <dl id="rep-dl"></dl>
+      <p class="note">Estimates for demonstration. Not a medical device.</p>
+    </div>
+    <div class="acts">
+      <a class="btn" id="rep-png" download="face-lab-report.png" href="#">Download image</a>
+      <a class="btn ghost" id="rep-json" download="face-lab-report.json" href="#">Download data</a>
+      <button class="btn ghost" id="rep-close" type="button">Close</button>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+/* ============ CONFIG ============ */
+const CONFIG = {
+  MP: 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14',            // MediaPipe Tasks Vision (ES module + WASM)
+  MODEL: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task',
+  SAMPLE_VIDEO: 'assets/espejo-app-scroll.mp4',                                   // fallback when there is no camera
+  SCAN_SECONDS: 20
+};
+
+const $ = (s) => document.querySelector(s);
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const video = $('#cam'), ov = $('#ov'), octx = ov.getContext('2d'), stage = $('#stage');
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ============ ZONES (MediaPipe 468-point indices) ============ */
+const ZONES = [
+  { id: 'forehead', n: 'Forehead', c: '#E3C58F', main: 'lum', d: 'How evenly the skin reflects light.',
+    parts: [[103, 67, 109, 10, 338, 297, 332, 333, 299, 337, 151, 108, 69, 104]] },
+  { id: 'cheek', n: 'Cheeks', c: '#FF8A7A', main: 'red', d: 'A higher number means more visible redness.',
+    parts: [[116, 117, 118, 119, 100, 142, 203, 206, 207, 187, 147, 123, 50, 205, 36, 101],
+            [345, 346, 347, 348, 329, 371, 423, 426, 427, 411, 376, 352, 280, 425, 266, 330]] },
+  { id: 'tzone', n: 'T-zone', c: '#7FC8FF', main: 'pores', d: 'Pores. Still an experimental signal.',
+    parts: [[168, 6, 197, 195, 5, 4, 1, 19, 94, 2, 98, 327, 129, 358, 49, 279, 193, 417, 122, 351, 245, 465, 9, 8]] },
+  { id: 'chin', n: 'Chin', c: '#B49BFF', main: 'uni', d: 'Uniformity of tone and texture.',
+    parts: [[182, 83, 18, 313, 406, 418, 421, 200, 199, 175, 152, 377, 400, 148, 176, 201, 194]] },
+  { id: 'eyes', n: 'Eye contour', c: '#53D8C9', main: 'lines', d: 'Fine lines around the eyes.',
+    parts: [[35, 31, 228, 229, 230, 231, 119, 118, 117, 111],          // under-eye and outer corner, eyelids excluded
+            [265, 261, 448, 449, 450, 451, 348, 347, 346, 340]] }
+];
+const METRICS = [['lum', 'Luminosity'], ['red', 'Redness'], ['uni', 'Uniformity'], ['pores', 'Pores'], ['lines', 'Fine lines']];
+const MNAME = Object.fromEntries(METRICS);
+const skin = Object.fromEntries(ZONES.map(z => [z.id, { lum: 0, red: 0, uni: 0, pores: 0, lines: 0, ok: false }]));
+let pinned = null, hiIdx = 0, hiT = 0;
+
+// build zone cards
+$('#zones').innerHTML = ZONES.map((z, i) => `
+  <button type="button" class="zc" data-z="${z.id}" style="--zc:${z.c}">
+    <div class="h"><i>${i + 1}</i><b>${z.n}<small>${MNAME[z.main]}${z.main === 'pores' ? '<span class="exp">beta</span>' : ''}</small></b><strong id="zv-${z.id}">0.00</strong></div>
+    <div class="mx">${METRICS.map(([k, l]) => `<div class="${k === z.main ? 'pri' : ''}"><span>${l}</span><s id="zb-${z.id}-${k}"></s></div>`).join('')}</div>
+  </button>`).join('');
+document.querySelectorAll('.zc').forEach(b => b.addEventListener('click', () => { const id = b.dataset.z; pinned = pinned === id ? null : id; if (pinned) hiIdx = ZONES.findIndex(z => z.id === id); renderSkin(true); }));
+
+/* ============ MEDIAPIPE ============ */
+let landmarker = null, TESS = [];
+async function loadModel() {
+  setChip('#c-model', 'warn', 'Loading model');
+  const { FaceLandmarker, FilesetResolver } = await import(CONFIG.MP + '/vision_bundle.mjs');
+  const files = await FilesetResolver.forVisionTasks(CONFIG.MP + '/wasm');
+  const opts = (delegate) => ({ baseOptions: { modelAssetPath: CONFIG.MODEL, delegate }, runningMode: 'VIDEO', numFaces: 1, outputFaceBlendshapes: false, outputFacialTransformationMatrixes: false });
+  try { landmarker = await FaceLandmarker.createFromOptions(files, opts('GPU')); }
+  catch (e) { console.warn('GPU delegate unavailable, using CPU', e); landmarker = await FaceLandmarker.createFromOptions(files, opts('CPU')); }
+  TESS = FaceLandmarker.FACE_LANDMARKS_TESSELATION;
+  setChip('#c-model', 'ok', 'MediaPipe ready');
+}
+function setChip(sel, cls, text) { const c = $(sel); c.className = 'chip ' + (cls || ''); c.innerHTML = '<i></i>' + text; }
+
+/* ============ CAMERA / SOURCE ============ */
+let stream = null, running = false, mirror = true;
+async function start(useSample) {
+  const intro = $('#intro'); intro.classList.add('loading'); $('#err').hidden = true;
+  $('#b-start').disabled = $('#b-sample').disabled = true;
+  try {
+    if (!landmarker) await loadModel();
+    if (useSample) {
+      mirror = false; video.srcObject = null; video.src = CONFIG.SAMPLE_VIDEO; video.loop = true; video.muted = true;
+      await video.play(); setChip('#c-cam', 'warn', 'Sample video');
+    } else {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false });
+      mirror = true; video.srcObject = stream; await video.play(); setChip('#c-cam', 'ok', 'Camera live');
+    }
+    stage.classList.toggle('mirror', mirror);
+    if (video.videoWidth) stage.style.aspectRatio = matchMedia('(max-width:820px)').matches ? '3/4' : `${video.videoWidth}/${video.videoHeight}`;
+    intro.hidden = true; running = true; resetScan();
+    ['#b-report', '#b-reset', '#b-stop'].forEach(s => $(s).disabled = false);
+    requestAnimationFrame(loop);
+  } catch (e) {
+    console.error(e);
+    intro.classList.remove('loading'); $('#b-start').disabled = $('#b-sample').disabled = false;
+    const m = !landmarker ? 'Could not load MediaPipe. Check your connection and try again.'
+      : e && e.name === 'NotAllowedError' ? 'Camera access was blocked. Allow the camera in your browser settings, or use the sample video.'
+      : e && e.name === 'NotFoundError' ? 'No camera found on this device. Try the sample video.'
+      : location.protocol !== 'https:' && location.hostname !== 'localhost' ? 'The camera needs a secure (https) page.'
+      : 'Could not start the video. Try the sample video.';
+    const er = $('#err'); er.textContent = m; er.hidden = false; setChip('#c-cam', 'bad', 'No camera');
+  }
+}
+function stop() {
+  running = false; if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  video.pause(); video.removeAttribute('src'); video.srcObject = null; video.load();
+  $('#intro').hidden = false; $('#intro').classList.remove('loading'); $('#b-start').disabled = $('#b-sample').disabled = false;
+  ['#b-report', '#b-reset', '#b-stop'].forEach(s => $(s).disabled = true);
+  setChip('#c-cam', '', 'Camera'); setChip('#c-pts', '', '0 / 468 points'); setChip('#c-fps', '', '— fps');
+  octx.clearRect(0, 0, ov.width, ov.height);
+}
+$('#b-start').addEventListener('click', () => start(false));
+$('#b-sample').addEventListener('click', () => start(true));
+$('#b-stop').addEventListener('click', stop);
+$('#b-reset').addEventListener('click', resetScan);
+
+/* ============ SIGNAL BUFFERS ============ */
+const W_ANA = 640;                                    // analysis frame width
+const ana = document.createElement('canvas'), actx = ana.getContext('2d', { willReadFrequently: true });
+const BUF = { t: [], r: [], g: [], b: [], m: [] };     // rPPG RGB means + motion
+let scanStart = 0, goodTime = 0, lastGoodT = 0, hrHist = [], bpBase = null, bpCal = null, lastLm = null, still = 1;
+const V = { hr: null, hrQ: 0, rr: null, rrQ: 0, hrv: null, bp: null, bpTrend: '', sym: null, light: '', dist: '', pose: '', peaks: [] };
+function resetScan() {
+  for (const k in BUF) BUF[k].length = 0;
+  scanStart = performance.now(); goodTime = 0; hrHist = []; bpBase = null;
+  Object.assign(V, { hr: null, hrQ: 0, rr: null, rrQ: 0, hrv: null, bp: null, bpTrend: '' });
+  for (const z of ZONES) skin[z.id].ok = false;
+  renderVitals(); renderSkin(true);
+}
+
+/* ============ GEOMETRY HELPERS ============ */
+const hull = (pts) => {
+  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]); if (p.length < 3) return p;
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (const q of p.slice().reverse()) { while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+};
+const inHull = (h, x, y) => { for (let i = 0, j = h.length - 1; i < h.length; j = i++) { if ((h[i][0] - h[j][0]) * (y - h[j][1]) - (h[i][1] - h[j][1]) * (x - h[j][0]) < 0) return false; } return true; };
+const centroid = (h) => h.reduce((a, p) => [a[0] + p[0] / h.length, a[1] + p[1] / h.length], [0, 0]);
+
+/* ============ COLOR ============ */
+const LIN = new Float32Array(256).map((_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); });
+const fLab = (t) => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
+function lab(r, g, b) {
+  const R = LIN[r], G = LIN[g], B = LIN[b];
+  const X = (0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047, Y = 0.2126 * R + 0.7152 * G + 0.0722 * B, Z = (0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883;
+  const fx = fLab(X), fy = fLab(Y), fz = fLab(Z);
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)];
+}
+
+/* ============ SKIN ANALYSIS (≈4×/s) ============ */
+function analyseSkin(lm, Wd, Hd) {
+  const res = {};
+  for (const z of ZONES) {
+    const acc = { n: 0, L: 0, L2: 0, a: 0, a2: 0, b: 0, b2: 0, lap: 0, grad: 0, ln: 0 };
+    for (const part of z.parts) {
+      const h = hull(part.map(i => [lm[i].x * Wd, lm[i].y * Hd]));
+      const xs = h.map(p => p[0]), ys = h.map(p => p[1]);
+      const x0 = Math.max(1, Math.floor(Math.min(...xs))), y0 = Math.max(1, Math.floor(Math.min(...ys)));
+      const x1 = Math.min(Wd - 2, Math.ceil(Math.max(...xs))), y1 = Math.min(Hd - 2, Math.ceil(Math.max(...ys)));
+      const w = x1 - x0 + 1, hh = y1 - y0 + 1; if (w < 6 || hh < 6) continue;
+      const img = actx.getImageData(x0 - 1, y0 - 1, w + 2, hh + 2).data, W2 = w + 2;
+      const Y = new Float32Array(W2 * (hh + 2));
+      for (let k = 0, p = 0; k < Y.length; k++, p += 4) Y[k] = 0.299 * img[p] + 0.587 * img[p + 1] + 0.114 * img[p + 2];
+      for (let y = 1; y <= hh; y++) for (let x = 1; x <= w; x++) {
+        if (!inHull(h, x0 + x - 1, y0 + y - 1)) continue;
+        const k = y * W2 + x, p = k * 4;
+        const [L, A, B] = lab(img[p], img[p + 1], img[p + 2]);
+        acc.n++; acc.L += L; acc.L2 += L * L; acc.a += A; acc.a2 += A * A; acc.b += B; acc.b2 += B * B;
+        const lap = Math.abs(4 * Y[k] - Y[k - 1] - Y[k + 1] - Y[k - W2] - Y[k + W2]); acc.lap += lap;
+        const gx = Y[k + 1] - Y[k - 1], gy = Y[k + W2] - Y[k - W2], gm = Math.hypot(gx, gy); acc.grad += gm; if (gm > 9) acc.ln++;
+      }
+    }
+    if (acc.n < 30) { res[z.id] = null; continue; }
+    const n = acc.n, mL = acc.L / n, sL = Math.sqrt(Math.max(0, acc.L2 / n - mL * mL)), ma = acc.a / n, sa = Math.sqrt(Math.max(0, acc.a2 / n - ma * ma)), sb = Math.sqrt(Math.max(0, acc.b2 / n - (acc.b / n) ** 2));
+    res[z.id] = {
+      lum: clamp(0.6 * (1 - clamp((sL / Math.max(mL, 1)) / 0.32)) + 0.4 * clamp((mL - 25) / 55)),   // evenness + brightness
+      red: clamp((ma - 6) / 20),                                                                    // CIELAB a*
+      uni: clamp(1 - (sL / 18 + sa / 7 + sb / 8) / 3),                                              // tone + texture spread
+      pores: clamp((acc.lap / n - 1.2) / 4),                                                        // high-frequency texture
+      lines: clamp((acc.grad / n - 2.5) / 9 + (acc.ln / n) * 1.2)                                   // gradient energy + strong-edge density
+    };
+  }
+  for (const z of ZONES) {
+    const r = res[z.id], s = skin[z.id]; if (!r) continue;
+    const k = s.ok ? 0.25 : 1;                         // smoothing
+    for (const m in r) s[m] += (r[m] - s[m]) * k;
+    s.ok = true;
+  }
+}
+
+/* ============ rPPG SAMPLING (every frame) ============ */
+function roiMean(cx, cy, w, h) {
+  const x = Math.round(cx - w / 2), y = Math.round(cy - h / 2), W = Math.max(4, Math.round(w)), H = Math.max(4, Math.round(h));
+  const d = actx.getImageData(x, y, W, H).data; let r = 0, g = 0, b = 0, n = 0;
+  for (let p = 0; p < d.length; p += 4) { if (d[p] < 25 || d[p] > 250) continue; r += d[p]; g += d[p + 1]; b += d[p + 2]; n++; }
+  return n ? [r / n, g / n, b / n, n] : null;
+}
+let ROIS = [];
+function sampleRPPG(lm, Wd, Hd, t) {
+  const fw = Math.hypot((lm[454].x - lm[234].x) * Wd, (lm[454].y - lm[234].y) * Hd);
+  const pt = (i) => [lm[i].x * Wd, lm[i].y * Hd];
+  const fh = pt(151), c1 = pt(205), c2 = pt(425);
+  ROIS = [[fh[0], fh[1] - fw * 0.03, fw * 0.34, fw * 0.12], [c1[0], c1[1], fw * 0.14, fw * 0.12], [c2[0], c2[1], fw * 0.14, fw * 0.12]];
+  let R = 0, G = 0, B = 0, N = 0;
+  for (const [x, y, w, h] of ROIS) { const m = roiMean(x, y, w, h); if (m) { R += m[0] * m[3]; G += m[1] * m[3]; B += m[2] * m[3]; N += m[3]; } }
+  if (!N) return;
+  const motion = (lm[1].y + lm[152].y + lm[10].y) / 3;  // head vertical position (breathing)
+  BUF.t.push(t / 1000); BUF.r.push(R / N); BUF.g.push(G / N); BUF.b.push(B / N); BUF.m.push(motion);
+  while (BUF.t.length && BUF.t[BUF.t.length - 1] - BUF.t[0] > 32) for (const k in BUF) BUF[k].shift();
+}
+
+/* ============ DSP ============ */
+function resample(t, x, fs, secs) {
+  const tEnd = t[t.length - 1], t0 = Math.max(t[0], tEnd - secs), n = Math.floor((tEnd - t0) * fs); const out = new Float64Array(n);
+  let j = 0; for (let i = 0; i < n; i++) { const ti = t0 + i / fs; while (j < t.length - 2 && t[j + 1] < ti) j++; const a = t[j], b = t[j + 1] ?? a; const u = b > a ? (ti - a) / (b - a) : 0; out[i] = x[j] + (x[Math.min(j + 1, x.length - 1)] - x[j]) * clamp(u); }
+  return out;
+}
+function biquad(x, type, f0, fs) {
+  const w = 2 * Math.PI * f0 / fs, cs = Math.cos(w), al = Math.sin(w) / (2 * Math.SQRT1_2);
+  let b0, b1, b2; if (type === 'lp') { b0 = (1 - cs) / 2; b1 = 1 - cs; b2 = b0; } else { b0 = (1 + cs) / 2; b1 = -(1 + cs); b2 = b0; }
+  const a0 = 1 + al, a1 = -2 * cs, a2 = 1 - al; const y = new Float64Array(x.length); let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < x.length; i++) { const v = (b0 * x[i] + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2) / a0; x2 = x1; x1 = x[i]; y2 = y1; y1 = v; y[i] = v; }
+  return y;
+}
+const filtfilt = (x, type, f0, fs) => biquad(biquad(x, type, f0, fs).reverse(), type, f0, fs).reverse();
+const bandpass = (x, lo, hi, fs) => filtfilt(filtfilt(x, 'hp', lo, fs), 'lp', hi, fs);
+function spectrumPeak(x, fs, fmin, fmax, step) {
+  const n = x.length; let best = 0, bf = 0, tot = 0; const P = [];
+  for (let f = fmin; f <= fmax; f += step) {
+    let re = 0, im = 0; const w = 2 * Math.PI * f / fs;
+    for (let i = 0; i < n; i++) { const h = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1)); re += x[i] * h * Math.cos(w * i); im += x[i] * h * Math.sin(w * i); }
+    const p = re * re + im * im; P.push([f, p]); tot += p; if (p > best) { best = p; bf = f; }
+  }
+  const near = P.filter(([f]) => Math.abs(f - bf) <= step * 3).reduce((a, [, p]) => a + p, 0);
+  const i = P.findIndex(([f]) => f === bf);
+  if (i > 0 && i < P.length - 1) { const a = P[i - 1][1], b = P[i][1], c = P[i + 1][1], d = (a - c) / (2 * (a - 2 * b + c) || 1); bf += clamp(d, -0.5, 0.5) * step; }
+  return { f: bf, q: tot ? near / tot : 0 };
+}
+const zs = (x) => { const m = x.reduce((a, b) => a + b, 0) / x.length; const s = Math.sqrt(x.reduce((a, b) => a + (b - m) ** 2, 0) / x.length) || 1; return x.map(v => (v - m) / s); };
+
+let pulseWave = new Float64Array(0), breathWave = new Float64Array(0), lastBeat = 0;
+function computeVitals() {
+  const n = BUF.t.length; if (n < 60) return;
+  const span = BUF.t[n - 1] - BUF.t[0], FS = 30;
+  // --- Heart rate: POS projection (Wang et al. 2017) on the last 10 s
+  if (span > 6) {
+    const secs = Math.min(10, span), R = resample(BUF.t, BUF.r, FS, secs), G = resample(BUF.t, BUF.g, FS, secs), B = resample(BUF.t, BUF.b, FS, secs);
+    const mR = R.reduce((a, b) => a + b) / R.length, mG = G.reduce((a, b) => a + b) / G.length, mB = B.reduce((a, b) => a + b) / B.length;
+    const S1 = R.map((_, i) => G[i] / mG - B[i] / mB), S2 = R.map((_, i) => G[i] / mG + B[i] / mB - 2 * R[i] / mR);
+    const sd = (x) => { const m = x.reduce((a, b) => a + b) / x.length; return Math.sqrt(x.reduce((a, b) => a + (b - m) ** 2, 0) / x.length) || 1e-9; };
+    const al = sd(S1) / sd(S2), H = S1.map((v, i) => v + al * S2[i]);
+    const f = bandpass(H, 0.7, 3.0, FS); pulseWave = zs(f);
+    const pk = spectrumPeak(f, FS, 0.7, 3.0, 1 / 60);
+    V.hrQ = clamp((pk.q - 0.12) / 0.45);
+    if (V.hrQ > 0.25) { const bpm = pk.f * 60; V.hr = V.hr ? V.hr + (bpm - V.hr) * 0.35 : bpm; hrHist.push(V.hr); if (hrHist.length > 120) hrHist.shift(); }
+    // HRV (RMSSD) from peaks of the pulse wave (experimental)
+    const pkIdx = []; const minD = Math.round(FS * 0.33);
+    for (let i = 2; i < pulseWave.length - 2; i++) if (pulseWave[i] > 0.4 && pulseWave[i] >= pulseWave[i - 1] && pulseWave[i] >= pulseWave[i + 1] && pulseWave[i] >= pulseWave[i - 2] && pulseWave[i] >= pulseWave[i + 2]) { if (!pkIdx.length || i - pkIdx[pkIdx.length - 1] >= minD) pkIdx.push(i); }
+    const ibi = pkIdx.slice(1).map((v, i) => (v - pkIdx[i]) / FS * 1000).filter(v => v > 330 && v < 1500);
+    const fsEff = (n - 1) / span;
+    if (fsEff >= 15 && ibi.length >= 6 && V.hrQ > 0.4) { const med = ibi.slice().sort((a, b) => a - b)[ibi.length >> 1]; const ok = ibi.filter(v => Math.abs(v - med) < med * 0.25); if (ok.length >= 5) { let s = 0; for (let i = 1; i < ok.length; i++) s += (ok[i] - ok[i - 1]) ** 2; const r = Math.sqrt(s / (ok.length - 1)); if (r > 8 && r < 160) V.hrv = V.hrv ? V.hrv + (r - V.hrv) * 0.3 : r; } }
+    // beat flash: last peak in the final 0.25 s
+    if (pkIdx.length && pkIdx[pkIdx.length - 1] > pulseWave.length - FS * 0.25 && performance.now() - lastBeat > 300) { lastBeat = performance.now(); beat(); }
+  }
+  // --- Breathing: head motion + low-frequency skin intensity, last 30 s
+  if (span > 14) {
+    const FS2 = 10, secs = Math.min(30, span), M = zs(resample(BUF.t, BUF.m, FS2, secs)), G = zs(resample(BUF.t, BUF.g, FS2, secs));
+    const s = M.map((v, i) => v + 0.6 * G[i]); const f = bandpass(s, 0.1, 0.6, FS2); breathWave = zs(f);
+    const pk = spectrumPeak(f, FS2, 0.1, 0.6, 0.5 / 60);
+    V.rrQ = clamp((pk.q - 0.15) / 0.4);
+    if (V.rrQ > 0.2) { const br = pk.f * 60; V.rr = V.rr ? V.rr + (br - V.rr) * 0.3 : br; }
+  }
+  // --- Blood pressure trend (experimental): change in HR from the session baseline
+  if (V.hr && goodTime > CONFIG.SCAN_SECONDS && hrHist.length > 10) {
+    if (bpBase == null) bpBase = hrHist.slice(-10).reduce((a, b) => a + b) / 10;
+    const dHR = V.hr - bpBase;
+    V.bpTrend = dHR > 5 ? 'Rising' : dHR < -5 ? 'Falling' : 'Stable';
+    V.bp = bpCal ? [Math.round(bpCal[0] + 0.6 * dHR), Math.round(bpCal[1] + 0.35 * dHR)] : null;
+  }
+}
+function beat() { const h = $('#heart'); h.classList.add('beat'); setTimeout(() => h.classList.remove('beat'), 140); pulseRing = 1; }
+
+/* ============ RENDER: panels ============ */
+function drawWave(cv, data, color) {
+  const d = devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight; if (!w) return;
+  if (cv.width !== Math.round(w * d)) { cv.width = Math.round(w * d); cv.height = Math.round(h * d); }
+  const c = cv.getContext('2d'); c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, w, h);
+  c.strokeStyle = 'rgba(201,164,106,.08)'; c.lineWidth = 1; for (let x = 0; x < w; x += w / 10) { c.beginPath(); c.moveTo(x, 0); c.lineTo(x, h); c.stroke(); }
+  if (!data.length) return;
+  const n = Math.min(data.length, 180), s = data.length - n;
+  c.beginPath(); for (let i = 0; i < n; i++) { const x = i / (n - 1) * w, y = h / 2 - clamp(data[s + i], -2.6, 2.6) / 2.6 * (h / 2 - 3); i ? c.lineTo(x, y) : c.moveTo(x, y); }
+  c.strokeStyle = color; c.lineWidth = 1.8; c.shadowColor = color; c.shadowBlur = 8; c.stroke(); c.shadowBlur = 0;
+}
+function renderVitals() {
+  $('#v-hr').innerHTML = (V.hr ? Math.round(V.hr) : '--') + '<small>bpm</small>';
+  $('#v-rr').innerHTML = (V.rr ? Math.round(V.rr) : '--') + '<small>/min</small>';
+  $('#v-hrv').innerHTML = (V.hrv ? Math.round(V.hrv) : '--') + '<small>ms</small>';
+  $('#q-hr').style.width = Math.round(V.hrQ * 100) + '%';
+  const g = Math.min(goodTime, CONFIG.SCAN_SECONDS);
+  $('#p-bar').style.width = (g / CONFIG.SCAN_SECONDS * 100) + '%'; $('#p-s').textContent = `${Math.floor(g)} / ${CONFIG.SCAN_SECONDS} s`;
+  $('#p-lbl').textContent = !running ? 'Waiting for face' : goodTime >= CONFIG.SCAN_SECONDS ? 'Baseline ready · live' : 'Building baseline';
+  if (V.bp) { $('#v-bp').textContent = `${V.bp[0]}/${V.bp[1]}`; $('#v-bp-s').textContent = `${V.bpTrend} · calibrated to your cuff · est. mmHg`; }
+  else if (V.bpTrend) { $('#v-bp').textContent = `${V.bpTrend === 'Rising' ? '↑' : V.bpTrend === 'Falling' ? '↓' : '↔'} ${V.bpTrend}`; $('#v-bp-s').textContent = 'Relative to your baseline from this session.'; }
+  else { $('#v-bp').textContent = '--'; $('#v-bp-s').textContent = `Builds a baseline after ${CONFIG.SCAN_SECONDS} s of good signal.`; }
+}
+$('#cal').addEventListener('submit', (e) => { e.preventDefault(); const s = +$('#cal-s').value, d = +$('#cal-d').value; if (s > 70 && s < 220 && d > 40 && d < 140 && d < s) { bpCal = [s, d]; if (V.hr) bpBase = V.hr; } else { $('#v-bp-s').textContent = 'Enter a valid cuff reading, for example 118 / 76.'; } });
+
+function renderSkin(force) {
+  const now = performance.now();
+  if (!pinned && now - hiT > 4500) { hiT = now; hiIdx = (hiIdx + 1) % ZONES.length; }
+  const z = ZONES[hiIdx], s = skin[z.id];
+  $('#zr-n').innerHTML = `${z.n}<small id="zr-d">${z.d}</small>`; $('#zr-m').textContent = MNAME[z.main] + (pinned ? ' · pinned' : '');
+  $('#zr-v').textContent = s.ok ? s[z.main].toFixed(2) : '—'; $('#zr-v').style.color = z.c;
+  $('#h-r').textContent = 'Zone · ' + z.n;
+  for (const zz of ZONES) {
+    const ss = skin[zz.id]; $('#zv-' + zz.id).textContent = ss.ok ? ss[zz.main].toFixed(2) : '—';
+    for (const [k] of METRICS) $(`#zb-${zz.id}-${k}`).style.setProperty('--w', (ss.ok ? ss[k] * 100 : 0) + '%');
+    document.querySelector(`.zc[data-z="${zz.id}"]`).classList.toggle('on', zz.id === z.id);
+  }
+}
+
+/* ============ RENDER: overlay ============ */
+let pulseRing = 0, ring = 0;
+function drawOverlay(lm, t) {
+  const r = stage.getBoundingClientRect(), d = devicePixelRatio || 1;
+  if (ov.width !== Math.round(r.width * d)) { ov.width = Math.round(r.width * d); ov.height = Math.round(r.height * d); }
+  const c = octx; c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, r.width, r.height);
+  if (!lm) return;
+  // map normalized landmark → stage pixels (object-fit: cover + optional mirror)
+  const vw = video.videoWidth, vh = video.videoHeight, sc = Math.max(r.width / vw, r.height / vh), ox = (r.width - vw * sc) / 2, oy = (r.height - vh * sc) / 2;
+  const P = (p) => { let x = p.x * vw * sc + ox; if (mirror) x = r.width - x; return [x, p.y * vh * sc + oy]; };
+  const pts = lm.map(P);
+  // tessellation
+  c.lineWidth = 0.6; c.strokeStyle = 'rgba(227,197,143,.28)'; c.beginPath();
+  for (const e of TESS) { const a = pts[e.start], b = pts[e.end]; if (!a || !b) continue; c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); }
+  c.stroke();
+  // 468 points
+  c.fillStyle = 'rgba(83,216,201,.85)'; for (let i = 0; i < 468; i++) { const p = pts[i]; c.fillRect(p[0] - 0.9, p[1] - 0.9, 1.8, 1.8); }
+  // face box, brackets, rotating ring
+  const xs = pts.slice(0, 468).map(p => p[0]), ys = pts.slice(0, 468).map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, R = Math.max(x1 - x0, y1 - y0) * 0.62;
+  if (!reduce) ring += 0.008;
+  c.save(); c.translate(cx, cy); c.rotate(ring); c.strokeStyle = 'rgba(201,164,106,.45)'; c.lineWidth = 1.2; c.setLineDash([2, 10]); c.beginPath(); c.arc(0, 0, R, 0, Math.PI * 2); c.stroke(); c.restore(); c.setLineDash([]);
+  if (pulseRing > 0.02) { c.strokeStyle = `rgba(255,107,94,${pulseRing * 0.6})`; c.lineWidth = 2; c.beginPath(); c.arc(cx, cy, R * (1.04 + (1 - pulseRing) * 0.1), 0, Math.PI * 2); c.stroke(); pulseRing *= 0.9; }
+  const bl = 18; c.strokeStyle = '#E3C58F'; c.lineWidth = 2;
+  [[x0 - 14, y0 - 14, 1, 1], [x1 + 14, y0 - 14, -1, 1], [x0 - 14, y1 + 14, 1, -1], [x1 + 14, y1 + 14, -1, -1]].forEach(([x, y, sx, sy]) => { c.beginPath(); c.moveTo(x, y + sy * bl); c.lineTo(x, y); c.lineTo(x + sx * bl, y); c.stroke(); });
+  // scanline
+  if (!reduce) { const sy = y0 + ((t / 2200) % 1) * (y1 - y0); const g = c.createLinearGradient(0, sy - 30, 0, sy); g.addColorStop(0, 'rgba(83,216,201,0)'); g.addColorStop(1, 'rgba(83,216,201,.22)'); c.fillStyle = g; c.fillRect(x0, sy - 30, x1 - x0, 30); c.fillStyle = 'rgba(83,216,201,.7)'; c.fillRect(x0, sy, x1 - x0, 1); }
+  // zones
+  ZONES.forEach((z, zi) => {
+    const hi = zi === hiIdx;
+    z.parts.forEach((part, pi) => {
+      const h = hull(part.map(i => pts[i]));
+      c.beginPath(); h.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.closePath();
+      c.fillStyle = z.c + (hi ? '38' : '14'); c.fill(); c.strokeStyle = z.c + (hi ? 'ff' : '88'); c.lineWidth = hi ? 2 : 1; c.stroke();
+      if (pi === 0) {
+        const [mx, my] = centroid(h); c.fillStyle = z.c; c.beginPath(); c.arc(mx, my, 9, 0, Math.PI * 2); c.fill();
+        c.fillStyle = '#0B0A09'; c.font = '600 10px JetBrains Mono, monospace'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(zi + 1), mx, my + 0.5);
+        if (hi && skin[z.id].ok) {
+          const label = `${z.n} · ${MNAME[z.main]} ${skin[z.id][z.main].toFixed(2)}`;
+          c.font = '600 12px Inter, sans-serif'; const tw = c.measureText(label).width + 16, lx = clamp(mx + 16, 6, r.width - tw - 6), ly = my - 12;
+          c.fillStyle = 'rgba(11,10,9,.78)'; c.strokeStyle = z.c; c.lineWidth = 1; c.beginPath(); c.roundRect(lx, ly, tw, 24, 8); c.fill(); c.stroke();
+          c.fillStyle = '#F3EADC'; c.textAlign = 'left'; c.fillText(label, lx + 8, ly + 12.5);
+        }
+      }
+    });
+  });
+  // rPPG ROIs
+  const a2s = (x, y) => { let X = x * sc + ox; if (mirror) X = r.width - X; return [X, y * sc + oy]; };
+  const k = vw / ana.width;
+  c.strokeStyle = 'rgba(255,107,94,.8)'; c.lineWidth = 1.2; c.setLineDash([4, 3]);
+  for (const [x, y, w, h] of ROIS) { const [X, Y] = a2s(x * k, y * k); c.strokeRect(X - w * k * sc / 2, Y - h * k * sc / 2, w * k * sc, h * k * sc); }
+  c.setLineDash([]);
+}
+
+/* ============ QUALITY ============ */
+function quality(lm, Wd, Hd) {
+  // light: mean luma of forehead+cheek ROIs, left-right balance
+  const a = roiMean(...ROIS[1] || [0, 0, 4, 4]), b = roiMean(...ROIS[2] || [0, 0, 4, 4]);
+  const ya = a ? 0.299 * a[0] + 0.587 * a[1] + 0.114 * a[2] : 0, yb = b ? 0.299 * b[0] + 0.587 * b[1] + 0.114 * b[2] : 0, ym = (ya + yb) / 2;
+  const bal = Math.abs(ya - yb) / Math.max(ym, 1);
+  const light = ym < 55 ? ['Too dark', 'bad'] : ym > 225 ? ['Too bright', 'warn'] : bal > 0.25 ? ['Uneven', 'warn'] : ['Even', 'ok'];
+  // distance: face width share of frame
+  const fw = Math.abs(lm[454].x - lm[234].x);
+  const dist = fw < 0.22 ? ['Move closer', 'warn'] : fw > 0.7 ? ['Too close', 'warn'] : ['Good', 'ok'];
+  // pose: yaw from nose position between cheeks, pitch from nose vs eyes/chin, roll from eye line
+  const yaw = ((lm[1].x - lm[234].x) / (lm[454].x - lm[234].x) - 0.5) * 100;
+  const pitch = ((lm[1].y - lm[168].y) / (lm[152].y - lm[168].y) - 0.42) * 100;
+  const roll = Math.atan2((lm[263].y - lm[33].y) * Hd, (lm[263].x - lm[33].x) * Wd) * 180 / Math.PI;
+  const pose = Math.abs(yaw) > 14 || Math.abs(pitch) > 16 || Math.abs(roll) > 12 ? ['Face camera', 'warn'] : ['Centered', 'ok'];
+  // stillness
+  if (lastLm) { let m = 0; for (const i of [1, 10, 152, 234, 454]) m += Math.hypot(lm[i].x - lastLm[i].x, lm[i].y - lastLm[i].y); still += ((m / 5 / fw) - still) * 0.2; }
+  lastLm = lm.map(p => ({ x: p.x, y: p.y }));
+  const st = still > 0.02 ? ['Moving', 'bad'] : still > 0.008 ? ['Slight', 'warn'] : ['Still', 'ok'];
+  // symmetry: mirrored landmark pairs around the midline
+  const PAIRS = [[33, 263], [61, 291], [234, 454], [70, 300], [105, 334], [50, 280], [130, 359], [172, 397], [58, 288], [136, 365], [93, 323], [132, 361]];
+  const mx = (lm[10].x + lm[152].x + lm[168].x + lm[1].x) / 4; let asy = 0;
+  for (const [l, rr] of PAIRS) asy += Math.abs(Math.abs(lm[l].x - mx) - Math.abs(lm[rr].x - mx)) + Math.abs(lm[l].y - lm[rr].y) * 0.5;
+  const sym = clamp(1 - (asy / PAIRS.length) / fw * 3.2) * 100; V.sym = V.sym ? V.sym + (sym - V.sym) * 0.1 : sym;
+  const set = (id, [txt, cls]) => { const e = $(id); e.textContent = txt; e.className = cls; };
+  set('#q-light', light); set('#q-dist', dist); set('#q-pose', pose); set('#q-still', st);
+  $('#q-sym').textContent = V.sym.toFixed(1); $('#q-sym').className = 'ok';
+  const bad = [light, dist, pose, st].find(q => q[1] !== 'ok');
+  const msg = $('#msg'); if (bad) { msg.textContent = bad[0] === 'Moving' || bad[0] === 'Slight' ? 'Hold still' : bad[0] === 'Even' ? '' : bad[0]; msg.classList.remove('off'); } else msg.classList.add('off');
+  return !bad || (bad[1] === 'warn' && bad !== pose);
+}
+
+/* ============ MAIN LOOP ============ */
+let lastVT = -1, frames = 0, fpsT = performance.now(), lastSkin = 0, lastVit = 0, lastPanel = 0, prevT = performance.now(), curLm = null;
+function loop(now) {
+  if (!running) return;
+  requestAnimationFrame(loop);
+  if (video.readyState < 2) return;
+  if (video.currentTime !== lastVT) {
+    lastVT = video.currentTime;
+    const res = landmarker.detectForVideo(video, now);
+    curLm = res.faceLandmarks && res.faceLandmarks[0] || null;
+    frames++;
+    // analysis frame
+    const Wd = W_ANA, Hd = Math.round(W_ANA * video.videoHeight / video.videoWidth);
+    if (ana.width !== Wd) { ana.width = Wd; ana.height = Hd; }
+    actx.drawImage(video, 0, 0, Wd, Hd);
+    const dt = (now - prevT) / 1000; prevT = now;
+    if (curLm) {
+      sampleRPPG(curLm, Wd, Hd, now);
+      const good = quality(curLm, Wd, Hd);
+      if (good) { goodTime += Math.min(dt, 0.5); lastGoodT = now; }
+      if (now - lastSkin > 250) { lastSkin = now; analyseSkin(curLm, Wd, Hd); }
+      setChip('#c-pts', 'ok', `${Math.min(468, curLm.length)} / 468 points`);
+    } else {
+      setChip('#c-pts', 'warn', 'No face'); const m = $('#msg'); m.textContent = 'Look at the camera'; m.classList.remove('off');
+      if (now - lastGoodT > 2500) { for (const k in BUF) BUF[k].length = 0; }
+    }
+  }
+  if (now - lastVit > 500) { lastVit = now; computeVitals(); }
+  drawOverlay(curLm, now);
+  if (now - lastPanel > 120) {
+    lastPanel = now; renderVitals(); renderSkin(); drawWave($('#w-pulse'), pulseWave, '#FF6B5E'); drawWave($('#w-breath'), breathWave, '#53D8C9');
+  }
+  if (now - fpsT > 1000) { setChip('#c-fps', frames > 20 ? 'ok' : 'warn', `${frames} fps`); frames = 0; fpsT = now; }
+}
+
+/* ============ REPORT ============ */
+$('#b-report').addEventListener('click', () => {
+  const r = stage.getBoundingClientRect(), d = devicePixelRatio || 1, cv = document.createElement('canvas');
+  cv.width = ov.width; cv.height = ov.height; const c = cv.getContext('2d');
+  const vw = video.videoWidth, vh = video.videoHeight, sc = Math.max(r.width / vw, r.height / vh) * d, ox = (cv.width - vw * sc) / 2, oy = (cv.height - vh * sc) / 2;
+  c.save(); if (mirror) { c.translate(cv.width, 0); c.scale(-1, 1); } c.drawImage(video, ox, oy, vw * sc, vh * sc); c.restore(); c.drawImage(ov, 0, 0);
+  const url = cv.toDataURL('image/png'); $('#rep-img').src = url; $('#rep-png').href = url;
+  const when = new Date();
+  const data = {
+    timestamp: when.toISOString(), landmarks: 468,
+    vitals: { heart_rate_bpm: V.hr ? Math.round(V.hr) : null, breathing_per_min: V.rr ? Math.round(V.rr) : null, hrv_rmssd_ms: V.hrv ? Math.round(V.hrv) : null, bp_trend: V.bpTrend || null, bp_estimate_mmHg: V.bp ? `${V.bp[0]}/${V.bp[1]}` : null, signal_quality: +V.hrQ.toFixed(2) },
+    symmetry: V.sym ? +V.sym.toFixed(1) : null,
+    skin: Object.fromEntries(ZONES.map(z => [z.id, skin[z.id].ok ? Object.fromEntries(METRICS.map(([k]) => [k, +skin[z.id][k].toFixed(2)])) : null])),
+    note: 'Camera-based estimates for demonstration. Not a medical device.'
+  };
+  $('#rep-json').href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  $('#rep-ts').textContent = when.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) + ' · on-device';
+  const row = (k, v) => `<dt>${k}</dt><dd>${v ?? '—'}</dd>`;
+  $('#rep-dl').innerHTML = row('Heart rate', V.hr ? Math.round(V.hr) + ' bpm' : null) + row('Breathing rate', V.rr ? Math.round(V.rr) + ' /min' : null) + row('HRV (experimental)', V.hrv ? Math.round(V.hrv) + ' ms' : null)
+    + row('BP trend (experimental)', V.bp ? `${V.bp[0]}/${V.bp[1]} est.` : V.bpTrend || null) + row('Symmetry', V.sym ? V.sym.toFixed(1) + ' / 100' : null)
+    + ZONES.map(z => row(`${z.n} · ${MNAME[z.main]}`, skin[z.id].ok ? skin[z.id][z.main].toFixed(2) : null)).join('');
+  $('#modal').hidden = false; $('#rep-close').focus();
+});
+$('#rep-close').addEventListener('click', () => { $('#modal').hidden = true; });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#modal').hidden = true; });
+
+renderVitals(); renderSkin(true);
+</script>
+</body>
+</html>
